@@ -1,0 +1,547 @@
+import React, { useRef, useEffect, useState } from 'react';
+import { VideoOff, RefreshCw, ArrowDown } from 'lucide-react';
+
+interface TextSection {
+  id: number;
+  start: number;
+  peakStart: number;
+  peakEnd: number;
+  end: number;
+  alignClass: string;
+  render: () => React.ReactNode;
+}
+
+export default function ScrollVideoHero() {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [videoDuration, setVideoDuration] = useState<number | null>(null);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [videoError, setVideoError] = useState(false);
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [isInView, setIsInView] = useState(false);
+
+  // Targets and lerped metrics for buttery fluid video scrubbing & text choreography
+  const targetProgressRef = useRef(0);
+  const currentProgressRef = useRef(0);
+  const nextTimeRef = useRef<number | null>(null);
+  const animationFrameIdRef = useRef<number | null>(null);
+  const isInViewRef = useRef(false);
+  const lastSeekTimeRef = useRef(0);
+
+  // Setup IntersectionObserver so we only run rendering cycles when inside or close to the viewport
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsInView(entry.isIntersecting);
+        isInViewRef.current = entry.isIntersecting;
+      },
+      {
+        rootMargin: '100px 0px 100px 0px',
+        threshold: 0.01
+      }
+    );
+    observer.observe(containerRef.current);
+    return () => observer.disconnect();
+  }, []);
+
+  const posterUrl = '/src/assets/images/hero_poster_new_1781790435491.jpg';
+  const videoUrl = 'https://res.cloudinary.com/dhc0phwyg/video/upload/q_auto:best/v1781779812/hero_v3efva.mp4';
+
+  // 1. Check for reduced motion preference
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setPrefersReducedMotion(mediaQuery.matches);
+
+    const handleChange = (e: MediaQueryListEvent) => {
+      setPrefersReducedMotion(e.matches);
+    };
+
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
+
+  // 2. Continuous animation loop for buttery smooth (lerped) video seeking and text transitions
+  useEffect(() => {
+    // If not in view, don't run the heavy animation loop or register listener
+    if (!isInView) {
+      return;
+    }
+
+    let activeVideo = videoRef.current;
+    let seekedAttached = false;
+
+    const handleSeekedEvent = () => {
+      if (nextTimeRef.current !== null) {
+        const time = nextTimeRef.current;
+        nextTimeRef.current = null;
+        if (activeVideo) {
+          activeVideo.currentTime = time;
+        }
+      }
+    };
+
+    const animateSeek = () => {
+      if (!activeVideo && videoRef.current) {
+        activeVideo = videoRef.current;
+      }
+
+      if (activeVideo && !seekedAttached) {
+        activeVideo.addEventListener('seeked', handleSeekedEvent);
+        seekedAttached = true;
+      }
+
+      const isMobile = window.innerWidth < 768;
+      const lerpFactor = isMobile ? 0.09 : 0.06; 
+      
+      const diff = targetProgressRef.current - currentProgressRef.current;
+      if (Math.abs(diff) > 0.0001) {
+        currentProgressRef.current += diff * lerpFactor;
+        
+        // Clamp boundaries
+        if (currentProgressRef.current < 0) currentProgressRef.current = 0;
+        if (currentProgressRef.current > 1) currentProgressRef.current = 1;
+
+        // Drive typography animations
+        setScrollProgress(currentProgressRef.current);
+
+        if (activeVideo && videoDuration !== null && videoDuration > 0 && !prefersReducedMotion && !videoError) {
+          const targetTime = currentProgressRef.current * videoDuration;
+          
+          if (Math.abs(activeVideo.currentTime - targetTime) > 0.01) {
+            if (!isNaN(targetTime) && isFinite(targetTime)) {
+              const now = performance.now();
+              const isMoving = Math.abs(diff) > 0.005;
+              const throttleInterval = (isMobile && isMoving) ? 30 : 16;
+              
+              if (now - lastSeekTimeRef.current >= throttleInterval) {
+                lastSeekTimeRef.current = now;
+                if (activeVideo.seeking) {
+                  nextTimeRef.current = targetTime;
+                } else {
+                  activeVideo.currentTime = targetTime;
+                }
+              }
+            }
+          }
+        }
+      } else if (currentProgressRef.current !== targetProgressRef.current) {
+        currentProgressRef.current = targetProgressRef.current;
+        setScrollProgress(currentProgressRef.current);
+
+        if (activeVideo && videoDuration !== null && videoDuration > 0 && !prefersReducedMotion && !videoError) {
+          const targetTime = currentProgressRef.current * videoDuration;
+          if (!isNaN(targetTime) && isFinite(targetTime)) {
+            const now = performance.now();
+            const throttleInterval = isMobile ? 30 : 16;
+            if (now - lastSeekTimeRef.current >= throttleInterval) {
+              lastSeekTimeRef.current = now;
+              if (activeVideo.seeking) {
+                nextTimeRef.current = targetTime;
+              } else {
+                activeVideo.currentTime = targetTime;
+              }
+            }
+          }
+        }
+      }
+      animationFrameIdRef.current = requestAnimationFrame(animateSeek);
+    };
+
+    animationFrameIdRef.current = requestAnimationFrame(animateSeek);
+
+    return () => {
+      if (animationFrameIdRef.current) {
+        cancelAnimationFrame(animationFrameIdRef.current);
+      }
+      if (activeVideo && seekedAttached) {
+        activeVideo.removeEventListener('seeked', handleSeekedEvent);
+      }
+    };
+  }, [videoDuration, prefersReducedMotion, videoError, isInView]);
+
+  // 3. Scroll event listener updating a raw Ref coordinate instead of immediate raw state to bypass layout thrashing
+  useEffect(() => {
+    const handleScroll = () => {
+      if (!containerRef.current) return;
+
+      const rect = containerRef.current.getBoundingClientRect();
+      const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+      const totalScrollableHeight = rect.height - viewportHeight;
+      const currentScroll = -rect.top;
+
+      let progress = 0;
+      if (totalScrollableHeight > 0) {
+        progress = Math.max(0, Math.min(1, currentScroll / totalScrollableHeight));
+      }
+
+      targetProgressRef.current = progress;
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', handleScroll, { passive: true });
+    handleScroll();
+
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleScroll);
+    };
+  }, []);
+
+  // Handle meta loaded successfully
+  const handleLoadedMetadata = () => {
+    if (videoRef.current) {
+      const duration = videoRef.current.duration;
+      if (duration && !isNaN(duration)) {
+        setVideoDuration(duration);
+        setIsLoading(false);
+        videoRef.current.currentTime = 0;
+      }
+    }
+  };
+
+  // Fallback if video failed to load properly
+  const handleVideoError = () => {
+    setVideoError(true);
+    setIsLoading(false);
+  };
+
+  // High-performance mathematical easing function matching luxury editorial scroll logic with subtle depth-of-field blur and 3D parallax
+  const getSectionStyles = (sec: TextSection) => {
+    const p = scrollProgress;
+    if (p < sec.start || p > sec.end) {
+      return { 
+        opacity: 0, 
+        transform: 'translateY(48px) scale(0.95)', 
+        filter: 'blur(12px)',
+        pointerEvents: 'none' as const 
+      };
+    }
+
+    let opacity = 0;
+    let translateY = 0; 
+    let scale = 1;
+    let blur = 0;
+
+    // Base position centering offset based on progress (3D Parallax Y-axis translation)
+    const mid = (sec.start + sec.end) / 2;
+    const range = sec.end - sec.start;
+    const offsetPercent = range > 0 ? (p - mid) / range : 0; // -0.5 to +0.5
+    const parallaxY = offsetPercent * -50; // -25px to +25px subtle parallax sliding offset
+
+    if (p >= sec.start && p < sec.peakStart) {
+      // Fade in & Focus in (entering from background/foreground depth)
+      const ratio = (p - sec.start) / (sec.peakStart - sec.start);
+      opacity = ratio;
+      translateY = 48 * (1 - ratio);
+      scale = 0.95 + (0.05 * ratio);
+      blur = (1 - ratio) * 12; // starts blurry, gets crystal clear
+    } else if (p >= sec.peakStart && p <= sec.peakEnd) {
+      // Peak active phase - deep focus/sharp
+      opacity = 1;
+      translateY = 0;
+      scale = 1;
+      blur = 0;
+    } else if (p > sec.peakEnd && p <= sec.end) {
+      // Fade out & Defocus (leaves into foreground depth)
+      const ratio = (sec.end - p) / (sec.end - sec.peakEnd);
+      opacity = ratio;
+      translateY = -48 * (1 - ratio);
+      scale = 1.05 - (0.05 * ratio); // scales up slightly as it blurs out to simulate "getting extremely close to camera"
+      blur = (1 - ratio) * 16; // blurs heavily as it approaches the screen glass
+    }
+
+    // Combine standard entry/exit translateY with our premium scroll-parallax layer
+    const finalTranslateY = translateY + parallaxY;
+
+    return {
+      opacity,
+      transform: `translateY(${finalTranslateY}px) scale(${scale})`,
+      filter: `blur(${blur}px)`,
+      transition: 'opacity 150ms cubic-bezier(0.16, 1, 0.3, 1), transform 150ms cubic-bezier(0.16, 1, 0.3, 1), filter 150ms cubic-bezier(0.16, 1, 0.3, 1)',
+      pointerEvents: opacity > 0.1 ? ('auto' as const) : ('none' as const),
+    };
+  };
+
+  // Editorial configuration for text panels with changing, asymmetric positions
+  const textSections: TextSection[] = [
+    {
+      id: 1,
+      start: 0.0,
+      peakStart: 0.02,
+      peakEnd: 0.12,
+      end: 0.18,
+      alignClass: "absolute left-[6%] sm:left-[10%] md:left-[12%] top-[22%] sm:top-[28%] md:top-[30%] max-w-2xl text-left px-4 font-sans select-none pointer-events-none",
+      render: () => (
+        <div className="space-y-4 md:space-y-6">
+          <h1 className="text-3xl sm:text-5xl md:text-7xl lg:text-8xl font-sans font-extrabold tracking-tighter text-white uppercase leading-none text-shadow-cinematic">
+            HI — I’M <br />
+            <span className="select-none focus-css-10">
+              SAUMYA BARI
+            </span>
+          </h1>
+          <p className="text-[10px] sm:text-xs md:text-sm text-yellow-300 font-mono tracking-widest uppercase flex items-center gap-2 mt-4 text-shadow-cinematic">
+            SCROLL TO BEGIN 
+            <ArrowDown className="w-3.5 h-3.5 animate-bounce text-yellow-400" />
+          </p>
+        </div>
+      )
+    },
+    {
+      id: 2,
+      start: 0.20,
+      peakStart: 0.24,
+      peakEnd: 0.36,
+      end: 0.40,
+      alignClass: "absolute right-[6%] sm:right-[10%] md:right-[15%] top-[18%] sm:top-[22%] md:top-[25%] max-w-2xl text-right px-4 font-sans select-none pointer-events-none",
+      render: () => (
+        <div className="space-y-4 md:space-y-6">
+          <div className="space-y-2">
+            <p className="text-[10px] sm:text-xs md:text-sm font-semibold tracking-widest text-red-400 uppercase font-mono text-shadow-cinematic">
+              // CREATIVE ENGINEER
+            </p>
+            <h2 className="text-2xl sm:text-4xl md:text-5.5xl lg:text-7xl font-sans font-extrabold tracking-tight text-white uppercase leading-tight text-shadow-cinematic">
+              A 3D WEB DEVELOPER <br />
+              <span className="text-red-400/90 font-mono text-base sm:text-xl md:text-3xl tracking-wide block sm:inline mt-1 sm:mt-0">
+                BASED IN
+              </span>
+            </h2>
+          </div>
+          
+          <div className="inline-block border-r-4 border-red-500 pr-4 sm:pr-5 py-2 space-y-2 font-mono text-[11px] sm:text-sm md:text-base text-gray-100 text-right bg-red-950/40 rounded-r text-shadow-cinematic">
+            <p><span className="text-red-400 mr-2">CITY :</span> <strong className="text-white font-black">JALGAON</strong></p>
+            <p><span className="text-red-400 mr-2">STATE :</span> <strong className="text-white font-black">MAHARASHTRA</strong></p>
+            <p><span className="text-red-400 mr-2">COUNTRY :</span> <strong className="text-yellow-400 font-black">INDIA</strong></p>
+          </div>
+        </div>
+      )
+    },
+    {
+      id: 3,
+      start: 0.42,
+      peakStart: 0.46,
+      peakEnd: 0.56,
+      end: 0.60,
+      alignClass: "absolute left-[5%] md:left-[10%] bottom-[10%] md:bottom-[15%] text-left max-w-4xl lg:max-w-5xl px-4 select-none pointer-events-none",
+      render: () => (
+        <div className="space-y-4">
+          <p className="text-[10px] sm:text-xs md:text-sm font-semibold tracking-widest text-yellow-400 uppercase font-mono text-shadow-cinematic">
+            // TECHNICAL FOCUS
+          </p>
+          <div>
+            <p className="text-lg sm:text-2xl md:text-3.5xl lg:text-[40px] font-medium leading-relaxed text-zinc-300 uppercase text-shadow-cinematic focus-css-6">
+              I <span className="text-white font-black">DESIGN AND BUILD</span> <span className="font-sans font-black text-white focus-css-7">IMMERSIVE LANDING PAGES</span> AND <span className="font-black focus-css-5">SMOOTH SCROLLING ANIMATIONS</span> THAT BLEND <span className="text-white font-extrabold">3D VISUALS</span> WITH <span className="text-zinc-200 font-extrabold">PERFORMANT CODE</span>.
+            </p>
+          </div>
+        </div>
+      )
+    },
+    {
+      id: 4,
+      start: 0.62,
+      peakStart: 0.66,
+      peakEnd: 0.76,
+      end: 0.80,
+      alignClass: "absolute right-[6%] md:right-[10%] bottom-[15%] md:bottom-[22%] max-w-2xl text-right px-4 font-sans select-none pointer-events-none",
+      render: () => (
+        <div className="space-y-4">
+          <p className="text-[10px] sm:text-xs md:text-sm font-semibold tracking-widest text-red-400 uppercase font-mono text-shadow-cinematic">
+            // QUALITY STANDARDS
+          </p>
+          <div>
+            <p className="text-lg sm:text-2xl md:text-3.5xl lg:text-4.5xl font-sans font-light leading-relaxed text-white uppercase text-shadow-cinematic focus-css-3">
+              I FOCUS ON <span className="font-black text-yellow-400">CLEAR UX</span>, <span className="text-white border-b-2 border-yellow-400 pb-0.5">FAST LOAD TIMES</span>, AND MEMORABLE <span className="font-extrabold font-mono text-base sm:text-xl md:text-3xl focus-css-2">MICRO-INTERACTIONS</span>, USING MODERN WEB TOOLS TO BRING BRANDS TO LIFE ONLINE.
+            </p>
+          </div>
+        </div>
+      )
+    },
+    {
+      id: 5,
+      start: 0.82,
+      peakStart: 0.86,
+      peakEnd: 0.95,
+      end: 1.0,
+      alignClass: "absolute left-[6%] right-[6%] md:left-[15%] md:right-[15%] top-1/2 -translate-y-1/2 text-center max-w-3xl mx-auto px-4 font-sans",
+      render: () => (
+        <div className="space-y-6 md:space-y-8">
+          <h3 className="text-3xl sm:text-5xl md:text-7xl font-sans font-extrabold tracking-tighter text-white uppercase leading-none text-shadow-cinematic">
+            LET’S BUILD <br />
+            <span className="select-none focus-css-1">
+              SOMETHING AMAZING
+            </span>
+          </h3>
+          <p className="text-xs sm:text-base md:text-xl text-yellow-100 font-sans font-light tracking-wide leading-relaxed max-w-xl mx-auto uppercase text-shadow-cinematic">
+            IF YOU’RE LOOKING FOR ENGAGING, TECHNICALLY POLISHED WEB EXPERIENCES, I’D LOVE TO COLLABORATE.
+          </p>
+          <div className="pt-4 flex justify-center">
+            <a
+              href="#project-scroll-section"
+              className="inline-flex items-center justify-center px-6 sm:px-8 py-3 sm:py-4 rounded-full bg-gradient-to-r from-red-600 to-amber-500 font-bold text-xs sm:text-sm tracking-widest uppercase hover:scale-105 active:scale-95 transition-all text-white shadow-lg shadow-red-500/30 hover:shadow-yellow-500/20 border border-white/10"
+            >
+              CHECK OUT MY WORK
+            </a>
+          </div>
+        </div>
+      )
+    }
+  ];
+
+  return (
+    <section
+      ref={containerRef}
+      id="hero"
+      className="relative w-full h-[320vh] md:h-[580vh] bg-black text-white"
+    >
+      {/* Sticky viewport content block supporting dynamic custom height for mobile viewports */}
+      <div className="sticky top-0 h-[100dvh] w-full overflow-hidden flex items-center justify-center bg-black">
+        {/* Luxury Black Leather Texture Background Underlay */}
+        <div className="absolute inset-0 w-full h-full -z-20 select-none pointer-events-none overflow-hidden">
+          <img
+            src="https://st2.depositphotos.com/4327493/6400/i/450/depositphotos_64000271-Luxury-black-leather-texture-background.jpg"
+            alt="Luxury Leather Background"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover opacity-90 transition-opacity duration-700"
+          />
+          {/* Subtle dark vignette overlay to enhance premium look and deep contrast */}
+          <div className="absolute inset-0 bg-black/30 bg-gradient-to-t from-black via-transparent to-black/50 pointer-events-none" />
+        </div>
+
+        {/* Soft background ambient underlay */}
+        <div className="absolute w-[300px] md:w-[600px] h-[300px] md:h-[600px] rounded-full bg-red-600/10 blur-[130px] -z-10 pointer-events-none" />
+
+        {/* Video Frame */}
+        {!prefersReducedMotion && !videoError ? (
+          <>
+            <video
+              ref={videoRef}
+              src={videoUrl}
+              poster={posterUrl}
+              muted
+              playsInline
+              autoPlay={false}
+              controls={false}
+              preload="auto"
+              className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none transition-all duration-300 md:duration-500 scale-95"
+              style={{
+                opacity: isInView ? 1 : 0,
+                visibility: isInView ? 'visible' : 'hidden',
+              }}
+              onLoadedMetadata={handleLoadedMetadata}
+              onError={handleVideoError}
+            />
+            {/* Mobile bottom-right video blur overlay */}
+            <div className="absolute bottom-0 right-0 w-[12%] h-[10%] md:hidden pointer-events-none backdrop-blur-[100px] bg-black border-t border-l border-white/10 rounded-tl-[16px] shadow-[0_-5px_20px_rgba(0,0,0,0.8)] z-[2]" />
+          </>
+        ) : (
+          /* Reduced Motion / Fallback Poster */
+          <div className="absolute inset-0 w-full h-full select-none pointer-events-none">
+            <img
+              src={posterUrl}
+              alt="Background poster mockup"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover opacity-90 scale-95"
+            />
+            {/* Mobile bottom-right image blur overlay */}
+            <div className="absolute bottom-0 right-0 w-[12%] h-[10%] md:hidden pointer-events-none backdrop-blur-[100px] bg-black border-t border-l border-white/10 rounded-tl-[16px] shadow-[0_-5px_20px_rgba(0,0,0,0.8)] z-[2]" />
+          </div>
+        )}
+
+        {/* High performance scroll text overlays */}
+        {textSections.map((sec) => (
+          <div
+            key={sec.id}
+            className={sec.alignClass}
+            style={getSectionStyles(sec)}
+          >
+            {sec.id === 5 ? (
+              sec.render()
+            ) : (
+              <div className="backdrop-blur-md bg-black/40 border border-white/10 rounded-2xl p-6 sm:p-8 md:p-10 shadow-[0_12px_40px_0_rgba(0,0,0,0.65)] backdrop-saturate-150 transition-all max-w-full">
+                {sec.render()}
+              </div>
+            )}
+          </div>
+        ))}
+
+        {/* Video Initialization Overlay with Custom Premium Cybernetic Loading Skeleton */}
+        {isLoading && !prefersReducedMotion && !videoError && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/95 select-none pointer-events-none p-4 overflow-hidden">
+            {/* Ambient tech grid background */}
+            <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:32px_32px] pointer-events-none opacity-40" />
+            
+            {/* Tech styling corner brackets */}
+            <div className="absolute top-6 left-6 w-8 h-8 border-t-2 border-l-2 border-red-500/60 animate-pulse" />
+            <div className="absolute top-6 right-6 w-8 h-8 border-t-2 border-r-2 border-red-500/60 animate-pulse" />
+            <div className="absolute bottom-6 left-6 w-8 h-8 border-b-2 border-l-2 border-red-500/60 animate-pulse" />
+            <div className="absolute bottom-6 right-6 w-8 h-8 border-b-2 border-r-2 border-red-500/60 animate-pulse" />
+
+            {/* Shimmering scanning laser effect across the screen */}
+            <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-red-500 to-transparent opacity-50 blur-[1px] animate-[bounce_3s_infinite]" />
+
+            {/* Simulated Header HUD */}
+            <div className="absolute top-6 left-16 right-16 flex justify-between items-center text-[10px] font-mono tracking-widest text-zinc-500 max-sm:hidden">
+              <div className="flex items-center gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping" />
+                <span>FEED: AERO_VUE_HERO_STREAM</span>
+              </div>
+              <div>COORDINATE: 19.076 / 72.877 [STABLE]</div>
+              <div>REFRESH_RATE: 120HZ</div>
+            </div>
+
+            {/* Central Holographic Cybernetic Reticle */}
+            <div className="relative flex flex-col items-center justify-center gap-6 max-w-md w-full">
+              {/* Outer pulsing ring */}
+              <div className="relative w-28 h-28 md:w-36 md:h-36 rounded-full border border-dashed border-red-500/30 animate-[spin_10s_linear_infinite] flex items-center justify-center">
+                {/* Inner solid glowing circle */}
+                <div className="w-20 h-20 md:w-26 md:h-26 rounded-full border border-red-500/40 flex items-center justify-center">
+                  <RefreshCw className="w-8 h-8 text-red-500 animate-[spin_2s_linear_infinite]" />
+                </div>
+                {/* Visual tech crosshairs */}
+                <div className="absolute left-1/2 -translate-x-1/2 top-0 w-[1px] h-2 bg-red-500/70" />
+                <div className="absolute left-1/2 -translate-x-1/2 bottom-0 w-[1px] h-2 bg-red-500/70" />
+                <div className="absolute top-1/2 -translate-y-1/2 left-0 h-[1px] w-2 bg-red-500/70" />
+                <div className="absolute top-1/2 -translate-y-1/2 right-0 h-[1px] w-2 bg-red-500/70" />
+              </div>
+
+              {/* Status and message console */}
+              <div className="text-center space-y-2">
+                <div className="text-red-500 font-mono text-xs md:text-sm tracking-[0.25em] font-black uppercase max-w-xs animate-pulse">
+                  SYSTEM INITIALIZING...
+                </div>
+                <div className="text-zinc-400 font-mono text-[9px] md:text-[11px] tracking-wide max-w-xs animate-pulse uppercase">
+                  Fetching optimized 4k scroll sequence. Low-speed warning handled. Pre-rendering layout assets...
+                </div>
+              </div>
+
+              {/* Simulated progress wireframe skeleton block */}
+              <div className="w-48 h-1 bg-zinc-800 rounded-full overflow-hidden relative">
+                <div className="absolute left-0 top-0 h-full w-2/3 bg-gradient-to-r from-red-600 to-amber-500 rounded-full animate-[shimmer_1.5s_infinite] bg-[length:200%_100%]" style={{
+                  backgroundImage: 'linear-gradient(90deg, #dc2626 0%, #f59e0b 50%, #dc2626 100%)',
+                  animation: 'shimmer 1.5s infinite linear'
+                }} />
+              </div>
+            </div>
+
+            {/* Bottom metadata footer bar */}
+            <div className="absolute bottom-6 left-10 right-10 flex justify-between items-center font-mono text-[9px] text-zinc-600 max-sm:hidden">
+              <div>PREVENT_LAYOUT_SHIFT: ON</div>
+              <div>SECURE_SHIELD_V4_8_2</div>
+              <div>STABILIZING_BUFFER...</div>
+            </div>
+
+            {/* Custom inline styling for shimmer animation to guarantee load-time beauty */}
+            <style>{`
+              @keyframes shimmer {
+                0% { background-position: -200% 0; }
+                100% { background-position: 200% 0; }
+              }
+            `}</style>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

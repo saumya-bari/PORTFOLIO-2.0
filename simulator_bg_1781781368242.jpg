@@ -1,0 +1,126 @@
+import React, { useRef, useEffect, useState } from 'react';
+
+interface IntroVideoProps {
+  onComplete: () => void;
+}
+
+export default function IntroVideo({ onComplete }: IntroVideoProps) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [isTransitioning, setIsTransitioning] = useState(false);
+  const [hasStarted, setHasStarted] = useState(false);
+
+  // Block scrolling during the introductory welcome video
+  useEffect(() => {
+    // Force initial scroll position to the absolute top
+    window.scrollTo(0, 0);
+
+    const preventDefault = (e: Event) => {
+      e.preventDefault();
+    };
+
+    const preventKeyPress = (e: KeyboardEvent) => {
+      const keys = ['Space', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'End', 'Home'];
+      if (keys.includes(e.code) || e.keyCode === 32 || (e.keyCode >= 33 && e.keyCode <= 40)) {
+        e.preventDefault();
+      }
+    };
+
+    // Use non-passive event listeners to ensure custom preventative logic is fully honored
+    window.addEventListener('wheel', preventDefault, { passive: false });
+    window.addEventListener('touchmove', preventDefault, { passive: false });
+    window.addEventListener('keydown', preventKeyPress, { passive: false });
+
+    // Periodically lock scroll coordinate at 0 to defend against reactive DOM updates or async layout shifts
+    const intervalId = setInterval(() => {
+      window.scrollTo(0, 0);
+    }, 100);
+
+    const originalOverflow = document.body.style.overflow;
+    const originalHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+
+    return () => {
+      window.removeEventListener('wheel', preventDefault);
+      window.removeEventListener('touchmove', preventDefault);
+      window.removeEventListener('keydown', preventKeyPress);
+      clearInterval(intervalId);
+      document.body.style.overflow = originalOverflow;
+      document.documentElement.style.overflow = originalHtmlOverflow;
+    };
+  }, []);
+
+  // Failsafe timeout: if video cannot play/load in 6 seconds, transition out automatically
+  useEffect(() => {
+    const failsafeTimeout = setTimeout(() => {
+      if (!hasStarted) {
+        console.warn('Intro video took too long to load or play. Transitioning out to prevent stuck state.');
+        triggerUpTransition();
+      }
+    }, 6000);
+
+    return () => clearTimeout(failsafeTimeout);
+  }, [hasStarted]);
+
+  // Attempt to start autoplay directly
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.play()
+        .then(() => {
+          setHasStarted(true);
+        })
+        .catch((err) => {
+          console.error('Autoplay failed, trying muted state:', err);
+          if (videoRef.current) {
+            videoRef.current.muted = true;
+            videoRef.current.play()
+              .then(() => setHasStarted(true))
+              .catch((e) => {
+                console.error('Muted autoplay also failed, skipping directly:', e);
+                triggerUpTransition();
+              });
+          }
+        });
+    }
+  }, []);
+
+  const handleVideoEnded = () => {
+    triggerUpTransition();
+  };
+
+  const triggerUpTransition = () => {
+    if (isTransitioning) return;
+    setIsTransitioning(true);
+    
+    // Smooth delay matching the slide-up viewport transform transition duration
+    setTimeout(() => {
+      document.body.style.overflow = '';
+      onComplete();
+    }, 1100);
+  };
+
+  return (
+    <div
+      className={`fixed inset-0 w-full h-[100dvh] z-50 bg-black flex flex-col items-center justify-center overflow-hidden transition-all duration-1000 ease-[cubic-bezier(0.85,0,0.15,1)] ${
+        isTransitioning ? '-translate-y-full opacity-90 scale-95 blur-md' : 'translate-y-0 opacity-100'
+      }`}
+      style={{ touchAction: 'none' }}
+    >
+      {/* Pristine Full-screen Video Player without texts, HUD overlays, or buttons */}
+      <video
+        ref={videoRef}
+        src="https://res.cloudinary.com/dhc0phwyg/video/upload/v1781966286/welcome_h0ce99.mp4"
+        playsInline
+        webkit-playsinline="true"
+        preload="auto"
+        muted
+        autoPlay
+        className={`absolute inset-0 w-full h-full object-contain overscroll-none transition-opacity duration-700 pointer-events-none select-none ${
+          hasStarted ? 'opacity-100' : 'opacity-0'
+        }`}
+        onPlay={() => setHasStarted(true)}
+        onEnded={handleVideoEnded}
+      />
+    </div>
+  );
+}

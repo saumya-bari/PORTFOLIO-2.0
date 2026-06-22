@@ -1,0 +1,503 @@
+import React, { useRef, useState, useEffect } from 'react';
+import { motion, useTransform, useMotionValue, useSpring } from 'motion/react';
+import { Cpu, ShieldCheck, Sparkles, Github, Linkedin, Mail, Phone, MoveHorizontal } from 'lucide-react';
+import TerminalSection from './TerminalSection';
+
+export default function IDCardSection() {
+  const sectionRef = useRef<HTMLElement>(null);
+
+  const [activeSide, setActiveSide] = useState<'front' | 'back'>('front');
+  const [isPointerActive, setIsPointerActive] = useState(false);
+
+  // Interactive mouse move tilt controls on the card container
+  const rotateX = useMotionValue(0);
+  const rotateY = useMotionValue(0);
+  const springRotateX = useSpring(rotateX, { stiffness: 150, damping: 15 });
+  const springRotateY = useSpring(rotateY, { stiffness: 150, damping: 15 });
+
+  // Custom horizontal rotation that user triggers via swiping/dragging or buttons
+  const interactiveRotY = useMotionValue(0);
+  const smoothInteractiveRotY = useSpring(interactiveRotY, { stiffness: 90, damping: 20 });
+
+  // Combine hover tilt and horizontal pointer rotation
+  const combinedRotateY = useTransform(
+    [springRotateY, smoothInteractiveRotY],
+    ([mouseRot, interactiveRot]) => Number(mouseRot) + Number(interactiveRot)
+  );
+
+  const pointerStartX = useRef(0);
+  const pointerStartRot = useRef(0);
+
+  // Handle Pointer Down (mouse/touch initial contact)
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    setIsPointerActive(true);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointerStartX.current = e.clientX;
+    pointerStartRot.current = interactiveRotY.get();
+  };
+
+  // Handle Pointer Move (hover tilt and dynamic rotation when active)
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const width = rect.width;
+    const height = rect.height;
+    const mouseX = e.clientX - rect.left - width / 2;
+    const mouseY = e.clientY - rect.top - height / 2;
+    
+    // Very subtle 3D tilt when hovering
+    rotateX.set(-mouseY / 20);
+    rotateY.set(mouseX / 20);
+
+    // Handled horizontal drag / swipe
+    if (isPointerActive) {
+      const deltaX = e.clientX - pointerStartX.current;
+      interactiveRotY.set(pointerStartRot.current + deltaX * 1.2);
+    }
+  };
+
+  // Handle Pointer Up and cancel action
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    setIsPointerActive(false);
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    rotateX.set(0);
+    rotateY.set(0);
+  };
+
+  // Track active side based on net rotation
+  useEffect(() => {
+    const unsubscribe = combinedRotateY.on("change", (latest) => {
+      // Normalize angle to the absolute range [0 - 360]
+      let normalized = Math.abs(latest) % 360;
+      if (normalized > 90 && normalized < 270) {
+        setActiveSide('back');
+      } else {
+        setActiveSide('front');
+      }
+    });
+    return () => unsubscribe();
+  }, [combinedRotateY]);
+
+  // Trigger flip sound when the active side changes (skipping initial mount)
+  const isInitialMount = useRef(true);
+  useEffect(() => {
+    if (isInitialMount.current) {
+      isInitialMount.current = false;
+      return;
+    }
+    
+    // Play synthesized high-fidelity paper flip sound
+    const playFlipSound = () => {
+      try {
+        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioContextClass) return;
+        const ctx = new AudioContextClass();
+        
+        // 1. Air Friction "shhk" swipe texture (white noise)
+        const bufferSize = ctx.sampleRate * 0.35; // 350ms duration
+        const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+        
+        const noiseSource = ctx.createBufferSource();
+        noiseSource.buffer = buffer;
+        
+        // Bandpass filter to model air drag and paper friction
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.value = 2.5;
+        filter.frequency.setValueAtTime(1600, ctx.currentTime);
+        filter.frequency.exponentialRampToValueAtTime(260, ctx.currentTime + 0.3);
+        
+        const noiseGain = ctx.createGain();
+        noiseGain.gain.setValueAtTime(0.001, ctx.currentTime);
+        noiseGain.gain.linearRampToValueAtTime(0.05, ctx.currentTime + 0.03); // light attack
+        noiseGain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+        
+        // 2. Cardboard resonant heft / whump (low frequency sine oscillator)
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(130, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(45, ctx.currentTime + 0.22);
+        
+        const oscGain = ctx.createGain();
+        oscGain.gain.setValueAtTime(0.07, ctx.currentTime);
+        oscGain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+        
+        // 3. Output controls
+        const masterGain = ctx.createGain();
+        masterGain.gain.setValueAtTime(0.55, ctx.currentTime); // soft, cinematic volume
+        
+        noiseSource.connect(filter);
+        filter.connect(noiseGain);
+        noiseGain.connect(masterGain);
+        
+        osc.connect(oscGain);
+        oscGain.connect(masterGain);
+        
+        masterGain.connect(ctx.destination);
+        
+        noiseSource.start(ctx.currentTime);
+        osc.start(ctx.currentTime);
+        
+        noiseSource.stop(ctx.currentTime + 0.45);
+        osc.stop(ctx.currentTime + 0.45);
+      } catch (err) {
+        console.warn('AudioContext playback blocked or failed:', err);
+      }
+    };
+
+    playFlipSound();
+  }, [activeSide]);
+
+  // Handle horizontal trackpad scroll mapping to rotate the card directly
+  useEffect(() => {
+    const element = sectionRef.current;
+    if (!element) return;
+
+    const handleHorizontalScroll = (e: WheelEvent) => {
+      // Check if horizontal scroll distance is dominant
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        e.preventDefault();
+        // Shift rotation value based on scroll force
+        interactiveRotY.set(interactiveRotY.get() + e.deltaX * 1.2);
+      }
+    };
+
+    element.addEventListener('wheel', handleHorizontalScroll, { passive: false });
+    return () => {
+      element.removeEventListener('wheel', handleHorizontalScroll);
+    };
+  }, [interactiveRotY]);
+
+  return (
+    <section
+      id="3d-identity-card-section"
+      ref={sectionRef}
+      className="relative min-h-screen bg-[#020202] text-white flex flex-col justify-center items-center py-20 px-4 overflow-hidden border-t border-neutral-900"
+    >
+      {/* Decorative Cyber Grid Background */}
+      <div className="absolute inset-0 bg-[linear-gradient(to_right,#eab30805_1px,transparent_1px),linear-gradient(to_bottom,#eab30805_1px,transparent_1px)] bg-[size:3rem_3rem] pointer-events-none" />
+      <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-[#050505] to-transparent pointer-events-none" />
+      
+      {/* Laser horizontal lines / tech scanners */}
+      <div className="absolute w-[150%] h-[1px] bg-gradient-to-r from-transparent via-amber-500/20 to-transparent top-1/4 left-1/2 -translate-x-1/2 select-none pointer-events-none" />
+      <div className="absolute w-[150%] h-[1px] bg-gradient-to-r from-transparent via-amber-500/10 to-transparent bottom-1/4 left-1/2 -translate-x-1/2 select-none pointer-events-none" />
+
+      {/* Title & Section Metadata */}
+      <div className="text-center mb-16 space-y-3 z-10 max-w-xl select-none">
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-950/40 border border-amber-500/20 rounded-full mb-2">
+          <Sparkles className="w-3 h-3 text-amber-400" />
+          <span className="text-[9px] font-mono tracking-[0.2em] text-amber-400 font-bold uppercase">
+            3D Credential Core
+          </span>
+        </div>
+        <h2 className="text-3xl sm:text-5xl font-sans font-black tracking-tighter uppercase leading-none bg-gradient-to-b from-white via-neutral-100 to-neutral-500 bg-clip-text text-transparent">
+          3D IDENTITY CARD
+        </h2>
+
+      </div>
+
+      {/* Main 3D Stage */}
+      <div className="w-full max-w-2xl flex flex-col items-center justify-center z-10 perspective-[2000px] px-4">
+        
+        {/* Card Frame Inner Target with precise HTML5 Pointer Events */}
+        <motion.div
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          style={{
+            rotateX: springRotateX,
+            rotateY: combinedRotateY,
+            transformStyle: 'preserve-3d',
+            touchAction: 'none', // Prevents touch drag jitter or page scrolls during interactions
+          }}
+          className={`relative w-full max-w-[350px] min-h-[230px] sm:max-w-[420px] sm:min-h-[260px] transition-shadow duration-300 rounded-[20px] animate-glow-gold-pulse shadow-[0_25px_60px_rgba(0,0,0,0.9)] border border-amber-500/25 bg-neutral-950/90 hover:shadow-[0_0_35px_rgba(245,158,11,0.45),0_30px_70px_rgba(0,0,0,0.95)] flex items-center justify-center select-none ${
+            isPointerActive ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
+        >
+          {/* FRONT SIDE */}
+          <div
+            className="absolute inset-0 w-full h-full rounded-[20px] p-5 sm:p-6 flex flex-col justify-between overflow-hidden bg-gradient-to-br from-neutral-900/90 to-neutral-950/95 border border-white/5"
+            style={{
+              backfaceVisibility: 'hidden',
+              WebkitBackfaceVisibility: 'hidden',
+              transform: 'rotateY(0deg)',
+              zIndex: activeSide === 'front' ? 10 : 1,
+            }}
+          >
+            {/* Holographic glowing lines on card front */}
+            <div className="absolute top-0 right-0 w-48 h-48 bg-amber-500/5 rounded-full blur-3xl pointer-events-none select-none" />
+            <div className="absolute -bottom-8 -left-8 w-32 h-32 bg-amber-500/5 rounded-full blur-2xl pointer-events-none select-none" />
+
+            {/* Glowing active barcode microchip line */}
+            <div className="absolute top-0 left-[18%] w-[1px] h-full bg-gradient-to-b from-amber-500/10 via-amber-400/20 to-transparent pointer-events-none" />
+
+            {/* Top Row: System badge / Tech Chip */}
+            <div className="flex justify-between items-center z-10 w-full mb-3 pointer-events-none">
+              <div className="flex items-center gap-2">
+                <div className="p-1 px-1.5 bg-amber-500/10 border border-amber-500/30 rounded-md">
+                  <Cpu className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+                </div>
+                <h4 className="text-[9px] font-mono tracking-widest text-amber-400 font-bold uppercase leading-none">
+                  SECURE ID PORTAL
+                </h4>
+              </div>
+              
+              <div className="flex items-center gap-1 bg-neutral-900/60 border border-white/[0.06] px-2 py-0.5 rounded text-[7px] font-mono tracking-wider text-green-400">
+                <ShieldCheck className="w-2.5 h-2.5" />
+                <span>ACTIVE SESSION</span>
+              </div>
+            </div>
+
+            {/* Middle Row: Left aligned photo + Right aligned details */}
+            <div className="flex items-center gap-4 my-auto z-10 w-full pointer-events-none">
+              {/* Profile Photo left-aligned */}
+              <div className="relative w-20 h-24 sm:w-24 sm:h-28 rounded-xl border border-amber-500/25 bg-neutral-900 flex items-center justify-center overflow-hidden flex-shrink-0 shadow-lg">
+                <img
+                  src="https://res.cloudinary.com/dhc0phwyg/image/upload/v1781968570/WhatsApp_Image_2026-06-20_at_20.41.28_rjeayn.jpg"
+                  alt="Saumya Sopan Bari - Identity Matrix Photo"
+                  className="w-full h-full object-cover"
+                  referrerPolicy="no-referrer"
+                />
+                
+                {/* Simulated optic sensor scanners */}
+                <div className="absolute top-0 left-0 w-full h-[2px] bg-gradient-to-r from-transparent via-amber-400 to-transparent animate-[panScan_2.5s_ease-in-out_infinite]" />
+              </div>
+
+              {/* Bio Labels right-aligned */}
+              <div className="space-y-1.5 min-w-0 flex-1 text-left">
+                <div>
+                  <p className="text-[7px] font-mono uppercase tracking-[0.2em] text-amber-400/80 font-bold">
+                    OPERATOR NAME
+                  </p>
+                  <h3 className="text-sm sm:text-lg font-sans font-black tracking-tight text-white uppercase leading-tight">
+                    SAUMYA SOPAN BARI
+                  </h3>
+                </div>
+                
+                <div>
+                  <span className="text-[6px] text-neutral-500 font-mono block uppercase tracking-widest">COLLEGE / INSTITUTION</span>
+                  <p className="text-[9px] sm:text-[11px] font-mono font-medium text-neutral-200 uppercase leading-snug">
+                    VIT BHOPAL UNIVERSITY
+                  </p>
+                </div>
+
+                <div>
+                  <span className="text-[6px] text-neutral-500 font-mono block uppercase tracking-widest">COUNTRY</span>
+                  <p className="text-[9px] sm:text-[11px] font-mono font-medium text-amber-400 font-bold uppercase leading-snug">
+                    INDIA
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom Row: Dynamic Redirection Links */}
+            <div className="flex justify-between items-center border-t border-white/[0.04] pt-3 mt-3 z-25 w-full">
+              <span className="text-[8px] font-mono text-neutral-500 uppercase tracking-widest hidden sm:inline">
+                CONNECT NOW:
+              </span>
+              <div className="flex items-center gap-2.5 ml-auto">
+                <a
+                  href="https://github.com/saumya-bari"
+                  target="_blank"
+                  rel="no-referrer"
+                  className="p-1.5 bg-neutral-900/60 hover:bg-amber-500 hover:text-black border border-white/[0.05] hover:border-amber-500 transition-all duration-300 rounded-lg flex items-center justify-center text-neutral-400 hover:scale-110 relative z-30"
+                  title="GitHub Account"
+                  onPointerDown={(e) => e.stopPropagation()} // Stop drag initiation when clicking links
+                >
+                  <Github className="w-4 h-4" />
+                </a>
+                <a
+                  href="https://www.linkedin.com/in/saumya-bari-b97b51243?utm_source=share_via&utm_content=profile&utm_medium=member_android"
+                  target="_blank"
+                  rel="no-referrer"
+                  className="p-1.5 bg-neutral-900/60 hover:bg-amber-500 hover:text-black border border-white/[0.05] hover:border-amber-500 transition-all duration-300 rounded-lg flex items-center justify-center text-neutral-400 hover:scale-110 relative z-30"
+                  title="LinkedIn Profile"
+                  onPointerDown={(e) => e.stopPropagation()} // Stop drag initiation when clicking links
+                >
+                  <Linkedin className="w-4 h-4" />
+                </a>
+                <a
+                  href="mailto:saumyabari123@gmail.com"
+                  className="p-1.5 bg-neutral-900/60 hover:bg-amber-500 hover:text-black border border-white/[0.05] hover:border-amber-500 transition-all duration-300 rounded-lg flex items-center justify-center text-neutral-400 hover:scale-110 relative z-30"
+                  title="Direct Email"
+                  onPointerDown={(e) => e.stopPropagation()} // Stop drag initiation when clicking links
+                >
+                  <Mail className="w-4 h-4" />
+                </a>
+                <a
+                  href="tel:+918766598928"
+                  className="p-1.5 bg-neutral-900/60 hover:bg-amber-500 hover:text-black border border-white/[0.05] hover:border-amber-500 transition-all duration-300 rounded-lg flex items-center justify-center text-neutral-400 hover:scale-110 relative z-30"
+                  title="Direct Call"
+                  onPointerDown={(e) => e.stopPropagation()} // Stop drag initiation when clicking links
+                >
+                  <Phone className="w-4 h-4" />
+                </a>
+              </div>
+            </div>
+          </div>
+
+          {/* BACK SIDE (Elegantly duplicated structure mapping visual back photo) */}
+          <div
+            className="absolute inset-0 w-full h-full rounded-[20px] p-5 sm:p-6 flex flex-col justify-between overflow-hidden bg-gradient-to-br from-neutral-900/90 to-neutral-950/95 border border-white/5"
+            style={{
+              backfaceVisibility: 'hidden',
+              WebkitBackfaceVisibility: 'hidden',
+              transform: 'rotateY(180deg)',
+              zIndex: activeSide === 'back' ? 10 : 1,
+            }}
+          >
+            {/* Holographic glowing lines on card back */}
+            <div className="absolute top-0 right-0 w-48 h-48 bg-amber-500/5 rounded-full blur-3xl pointer-events-none select-none" />
+            <div className="absolute -bottom-8 -left-8 w-32 h-32 bg-amber-500/5 rounded-full blur-2xl pointer-events-none select-none" />
+
+            {/* Glowing active barcode microchip line */}
+            <div className="absolute top-0 left-[18%] w-[1px] h-full bg-gradient-to-b from-amber-500/10 via-amber-400/20 to-transparent pointer-events-none" />
+
+            {/* Top Row: System badge / Tech Chip */}
+            <div className="flex justify-between items-center z-10 w-full mb-3 pointer-events-none">
+              <div className="flex items-center gap-2">
+                <div className="p-1 px-1.5 bg-amber-500/10 border border-amber-500/30 rounded-md">
+                  <Cpu className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+                </div>
+                <h4 className="text-[9px] font-mono tracking-widest text-amber-400 font-bold uppercase leading-none">
+                  SECURE ID PORTAL
+                </h4>
+              </div>
+              
+              <div className="flex items-center gap-1 bg-neutral-900/60 border border-white/[0.06] px-2 py-0.5 rounded text-[7px] font-mono tracking-wider text-green-400">
+                <ShieldCheck className="w-2.5 h-2.5" />
+                <span>ACTIVE SESSION</span>
+              </div>
+            </div>
+
+            {/* Middle Row: Left aligned back photo + Right aligned details */}
+            <div className="flex items-center gap-4 my-auto z-10 w-full pointer-events-none">
+              {/* Profile Photo left-aligned with requested back-image url */}
+              <div className="relative w-20 h-24 sm:w-24 sm:h-28 rounded-xl border border-amber-500/25 bg-neutral-900 flex items-center justify-center overflow-hidden flex-shrink-0 shadow-lg">
+                <img
+                  src="https://res.cloudinary.com/dhc0phwyg/image/upload/v1781969007/WhatsApp_Image_2026-06-20_at_20.52.55_eweevf.jpg"
+                  alt="Saumya Sopan Bari - Identity Matrix Back Photo"
+                  className="w-full h-full object-cover"
+                  referrerPolicy="no-referrer"
+                />
+                
+                {/* Simulated optic sensor scanners */}
+                <div className="absolute top-0 left-0 w-full h-[2px] bg-gradient-to-r from-transparent via-amber-400 to-transparent animate-[panScan_2.5s_ease-in-out_infinite]" />
+              </div>
+
+              {/* Bio Labels right-aligned */}
+              <div className="space-y-1.5 min-w-0 flex-1 text-left">
+                <div>
+                  <p className="text-[7px] font-mono uppercase tracking-[0.2em] text-amber-400/80 font-bold">
+                    OPERATOR NAME
+                  </p>
+                  <h3 className="text-sm sm:text-lg font-sans font-black tracking-tight text-white uppercase leading-tight">
+                    SAUMYA SOPAN BARI
+                  </h3>
+                </div>
+                
+                <div>
+                  <span className="text-[6px] text-neutral-500 font-mono block uppercase tracking-widest">COLLEGE / INSTITUTION</span>
+                  <p className="text-[9px] sm:text-[11px] font-mono font-medium text-neutral-200 uppercase leading-snug">
+                    VIT BHOPAL UNIVERSITY
+                  </p>
+                </div>
+
+                <div>
+                  <span className="text-[6px] text-neutral-500 font-mono block uppercase tracking-widest">COUNTRY</span>
+                  <p className="text-[9px] sm:text-[11px] font-mono font-medium text-amber-400 font-bold uppercase leading-snug">
+                    INDIA
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom Row: Dynamic Redirection Links */}
+            <div className="flex justify-between items-center border-t border-white/[0.04] pt-3 mt-3 z-25 w-full">
+              <span className="text-[8px] font-mono text-neutral-500 uppercase tracking-widest hidden sm:inline">
+                CONNECT NOW:
+              </span>
+              <div className="flex items-center gap-2.5 ml-auto">
+                <a
+                  href="https://github.com/saumya-bari"
+                  target="_blank"
+                  rel="no-referrer"
+                  className="p-1.5 bg-neutral-900/60 hover:bg-amber-500 hover:text-black border border-white/[0.05] hover:border-amber-500 transition-all duration-300 rounded-lg flex items-center justify-center text-neutral-400 hover:scale-110 relative z-30"
+                  title="GitHub Account"
+                  onPointerDown={(e) => e.stopPropagation()} // Stop drag initiation when clicking links
+                >
+                  <Github className="w-4 h-4" />
+                </a>
+                <a
+                  href="https://www.linkedin.com/in/saumya-bari-b97b51243?utm_source=share_via&utm_content=profile&utm_medium=member_android"
+                  target="_blank"
+                  rel="no-referrer"
+                  className="p-1.5 bg-neutral-900/60 hover:bg-amber-500 hover:text-black border border-white/[0.05] hover:border-amber-500 transition-all duration-300 rounded-lg flex items-center justify-center text-neutral-400 hover:scale-110 relative z-30"
+                  title="LinkedIn Profile"
+                  onPointerDown={(e) => e.stopPropagation()} // Stop drag initiation when clicking links
+                >
+                  <Linkedin className="w-4 h-4" />
+                </a>
+                <a
+                  href="mailto:saumyabari123@gmail.com"
+                  className="p-1.5 bg-neutral-900/60 hover:bg-amber-500 hover:text-black border border-white/[0.05] hover:border-amber-500 transition-all duration-300 rounded-lg flex items-center justify-center text-neutral-400 hover:scale-110 relative z-30"
+                  title="Direct Email"
+                  onPointerDown={(e) => e.stopPropagation()} // Stop drag initiation when clicking links
+                >
+                  <Mail className="w-4 h-4" />
+                </a>
+                <a
+                  href="tel:+918766598928"
+                  className="p-1.5 bg-neutral-900/60 hover:bg-amber-500 hover:text-black border border-white/[0.05] hover:border-amber-500 transition-all duration-300 rounded-lg flex items-center justify-center text-neutral-400 hover:scale-110 relative z-30"
+                  title="Direct Call"
+                  onPointerDown={(e) => e.stopPropagation()} // Stop drag initiation when clicking links
+                >
+                  <Phone className="w-4 h-4" />
+                </a>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+      </div>
+
+      {/* Quick flip/reset control action pills */}
+      <div className="flex flex-col items-center mt-10 z-10 select-none">
+        <div className="flex justify-center gap-3">
+          <button
+            onClick={() => {
+              // Smooth reset back to front-side view
+              interactiveRotY.set(0);
+            }}
+            className={`px-4 py-1.5 rounded-lg border text-xs font-mono tracking-wider transition-all duration-300 uppercase cursor-pointer ${
+              activeSide === 'front'
+                ? 'bg-amber-500/10 text-amber-400 border-amber-500/40 font-bold'
+                : 'bg-neutral-950 border-neutral-900 text-neutral-400 hover:text-white hover:border-neutral-800'
+            }`}
+          >
+            Front side
+          </button>
+          <button
+            onClick={() => {
+              // Spin flip interactive to back-side view
+              interactiveRotY.set(180);
+            }}
+            className={`px-4 py-1.5 rounded-lg border text-xs font-mono tracking-wider transition-all duration-300 uppercase cursor-pointer ${
+              activeSide === 'back'
+                ? 'bg-amber-500/10 text-amber-400 border-amber-500/40 font-bold'
+                : 'bg-neutral-950 border-neutral-900 text-neutral-400 hover:text-white hover:border-neutral-800'
+            }`}
+          >
+            Back side
+          </button>
+        </div>
+      </div>
+
+      {/* Interactive terminal console section for custom developer commands */}
+      <TerminalSection />
+    </section>
+  );
+}

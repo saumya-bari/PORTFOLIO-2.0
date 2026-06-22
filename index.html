@@ -1,0 +1,907 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { Terminal, ChevronRight, CornerDownLeft, Sparkles, Shield, Cpu, Flame } from 'lucide-react';
+
+interface TerminalLine {
+  text: string;
+  type: 'system' | 'input' | 'output' | 'error' | 'success';
+  animate?: boolean;
+  delay?: number;
+}
+
+interface TypewriterLineProps {
+  text: string;
+  className?: string;
+  speed?: number;
+  delay?: number;
+  key?: React.Key;
+}
+
+let lastPlayTime = 0;
+
+const playKeySound = () => {
+  try {
+    const nowMs = Date.now();
+    // Throttle playback so rapid character typing doesn't overlap excessively or sound chaotic
+    if (nowMs - lastPlayTime < 28) return; 
+    lastPlayTime = nowMs;
+
+    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioContextClass) return;
+
+    if (!(window as any)._keyAudioCtx) {
+      (window as any)._keyAudioCtx = new AudioContextClass();
+    }
+    const ctx = (window as any)._keyAudioCtx as AudioContext;
+    if (ctx.state === 'suspended') {
+      return;
+    }
+
+    const now = ctx.currentTime;
+
+    // Transient click oscillator (high frequency crisp tap)
+    const osc1 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    const oscPitch = 900 + Math.random() * 350;
+    
+    osc1.type = 'triangle';
+    osc1.frequency.setValueAtTime(oscPitch, now);
+    osc1.frequency.exponentialRampToValueAtTime(100, now + 0.025);
+
+    gain1.gain.setValueAtTime(0.015, now);
+    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
+
+    osc1.connect(gain1);
+    gain1.connect(ctx.destination);
+    osc1.start(now);
+    osc1.stop(now + 0.025);
+
+    // Deep woody resonant body sound ("thock" underlay)
+    const osc2 = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    const thockPitch = 120 + Math.random() * 30;
+
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(thockPitch, now);
+
+    gain2.gain.setValueAtTime(0.02, now);
+    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+
+    osc2.connect(gain2);
+    gain2.connect(ctx.destination);
+    osc2.start(now);
+    osc2.stop(now + 0.045);
+
+  } catch (err) {
+    // Graceful fallback
+  }
+};
+
+function TypewriterLine({ text, className = '', speed = 5, delay = 0 }: TypewriterLineProps) {
+  const [displayedText, setDisplayedText] = useState('');
+  const [hasStarted, setHasStarted] = useState(false);
+
+  useEffect(() => {
+    let isMounted = true;
+    let index = 0;
+
+    setDisplayedText('');
+    setHasStarted(false);
+
+    const delayTimeout = setTimeout(() => {
+      if (!isMounted) return;
+      setHasStarted(true);
+
+      const interval = setInterval(() => {
+        if (!isMounted) return;
+        if (index < text.length) {
+          const nextChar = text[index];
+          setDisplayedText(text.substring(0, index + 1));
+          
+          // Play keyboard click sound (exclude spaces for cleaner rhythm)
+          if (nextChar && nextChar.trim() !== '') {
+            playKeySound();
+          }
+          
+          index++;
+        } else {
+          clearInterval(interval);
+        }
+      }, speed);
+
+      return () => {
+        clearInterval(interval);
+      };
+    }, delay);
+
+    return () => {
+      isMounted = false;
+      clearTimeout(delayTimeout);
+    };
+  }, [text, speed, delay]);
+
+  return (
+    <div className={className}>
+      {displayedText}
+      {hasStarted && displayedText.length < text.length && (
+        <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-current animate-pulse align-middle" />
+      )}
+    </div>
+  );
+}
+
+const WELCOME_ASCII = ` ___       __   _______   ___       ________  ________  _____ ______   _______      
+|\\  \\     |\\  \\|\\  ___ \\ |\\  \\     |\\   ____\\|\\   __  \\|\\   _ \\  _   \\|\\  ___ \\     
+\\ \\  \\    \\ \\  \\ \\   __/|\\ \\  \\    \\ \\  \\___|\\ \\  |\\  \\ \\  \\\\\\__\\ \\  \\ \\   __/|    
+ \\ \\  \\  __\\ \\  \\ \\  \\_|/_\\ \\  \\    \\ \\  \\    \\ \\  \\\\\\  \\ \\  \\\\|__| \\  \\ \\  \\_|/__  
+  \\ \\  \\|\\__\\_\\  \\ \\  \\_|\\ \\ \\  \\____\\ \\  \\____\\ \\  \\\\\\  \\ \\  \\    \\ \\  \\ \\  \\_|\\ \\ 
+   \\ \\____________\\ \\_______\\ \\_______\\ \\_______\\ \\_______\\ \\__\\    \\ \\__\\ \\_______\\
+    \\|____________|\\|_______|\\|_______|\\|_______|\\|_______|\\|__|     \\|__|\\|_______|`;
+
+export default function TerminalSection() {
+  const [terminalColor, setTerminalColor] = useState<string>('6');
+  const [history, setHistory] = useState<string[]>([]);
+  const [historyIndex, setHistoryIndex] = useState<number>(-1);
+  const [inputValue, setInputValue] = useState<string>('');
+  
+  const getInitialLines = (): TerminalLine[] => {
+    const rawLines = [
+      { text: WELCOME_ASCII, type: 'system' as const },
+      { text: 'SYSTEM CORE V4.8.2 ONLINE', type: 'system' as const },
+      { text: 'INITIALIZING INTERACTIVE PORTAL ACCESS...', type: 'system' as const },
+      { text: 'CONNECTION ESTABLISHED SECURELY FROM ' + new Date().toLocaleString(), type: 'success' as const },
+      { text: 'Type "help" to view list of available sandbox commands.', type: 'output' as const },
+    ];
+
+    let currentDelay = 0;
+    return rawLines.map((l, i) => {
+      if (i === 0) {
+        return l;
+      }
+      const delay = currentDelay;
+      currentDelay += l.text.length * 4 + 80; // 4ms per char + 80ms line gap
+      return {
+        ...l,
+        animate: true,
+        delay: delay
+      };
+    });
+  };
+
+  const [lines, setLines] = useState<TerminalLine[]>(getInitialLines());
+  const [mediaMode, setMediaMode] = useState<'none' | 'geto' | 'daredevil' | 'rsk' | 'hollywood'>('none');
+  const [introPlaying, setIntroPlaying] = useState(false);
+  const [introTriggered, setIntroTriggered] = useState(false);
+  const [introMuted, setIntroMuted] = useState(true);
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const introVideoRef = useRef<HTMLVideoElement | null>(null);
+  const lastSyncTimeRef = useRef<number>(0);
+
+  // Auto play and pause audio and video when entering / leaving media mode, ensuring synchronization
+  useEffect(() => {
+    if (mediaMode !== 'none') {
+      if (videoRef.current) {
+        videoRef.current.currentTime = 0;
+        videoRef.current.play().catch((err) => {
+          console.warn("Video play blocked:", err);
+        });
+      }
+      if (mediaMode !== 'hollywood' && audioRef.current) {
+        audioRef.current.currentTime = 0;
+        audioRef.current.play().catch((err) => {
+          console.warn("Audio autoplay blocked:", err);
+        });
+      }
+    } else {
+      if (videoRef.current) {
+        videoRef.current.pause();
+        videoRef.current.currentTime = 0;
+      }
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+    }
+  }, [mediaMode]);
+
+  const colorThemes: Record<string, {
+    accentText: string;
+    accentBg: string;
+    accentBorder: string;
+    glowShadow: string;
+    inputPrompt: string;
+    systemText: string;
+    brandText: string;
+    textClass: string;
+    name: string;
+    inputText: string;
+    outputText: string;
+  }> = {
+    '1': {
+      accentText: 'text-blue-400',
+      accentBg: 'bg-blue-500/10',
+      accentBorder: 'border-blue-500/20',
+      glowShadow: 'shadow-[0_20px_50px_rgba(59,130,246,0.05),_inset_0_1px_1px_rgba(255,255,255,0.05)]',
+      inputPrompt: 'text-blue-400',
+      systemText: 'text-blue-500/80',
+      brandText: 'text-[#367ff5]',
+      textClass: 'text-blue-400',
+      name: 'Blue',
+      inputText: 'text-blue-300 font-medium',
+      outputText: 'text-blue-200/90'
+    },
+    '2': {
+      accentText: 'text-emerald-400',
+      accentBg: 'bg-emerald-500/10',
+      accentBorder: 'border-emerald-500/20',
+      glowShadow: 'shadow-[0_20px_50px_rgba(16,185,129,0.05),_inset_0_1px_1px_rgba(255,255,255,0.05)]',
+      inputPrompt: 'text-emerald-400',
+      systemText: 'text-emerald-500/80',
+      brandText: 'text-[#10b981]',
+      textClass: 'text-emerald-400',
+      name: 'Green',
+      inputText: 'text-emerald-300 font-medium',
+      outputText: 'text-emerald-200/90'
+    },
+    '3': {
+      accentText: 'text-cyan-400',
+      accentBg: 'bg-cyan-500/10',
+      accentBorder: 'border-cyan-500/20',
+      glowShadow: 'shadow-[0_20px_50px_rgba(6,182,212,0.05),_inset_0_1px_1px_rgba(255,255,255,0.05)]',
+      inputPrompt: 'text-cyan-400',
+      systemText: 'text-cyan-500/80',
+      brandText: 'text-[#06b6d4]',
+      textClass: 'text-cyan-400',
+      name: 'Aqua',
+      inputText: 'text-cyan-300 font-medium',
+      outputText: 'text-cyan-200/90'
+    },
+    '4': {
+      accentText: 'text-rose-400',
+      accentBg: 'bg-rose-500/10',
+      accentBorder: 'border-rose-500/20',
+      glowShadow: 'shadow-[0_20px_50px_rgba(244,63,94,0.05),_inset_0_1px_1px_rgba(255,255,255,0.05)]',
+      inputPrompt: 'text-rose-400',
+      systemText: 'text-rose-500/80',
+      brandText: 'text-[#f43f5e]',
+      textClass: 'text-rose-400',
+      name: 'Red',
+      inputText: 'text-rose-300 font-medium',
+      outputText: 'text-rose-200/90'
+    },
+    '5': {
+      accentText: 'text-purple-400',
+      accentBg: 'bg-purple-500/10',
+      accentBorder: 'border-purple-500/20',
+      glowShadow: 'shadow-[0_20px_50px_rgba(168,85,247,0.05),_inset_0_1px_1px_rgba(255,255,255,0.05)]',
+      inputPrompt: 'text-purple-400',
+      systemText: 'text-purple-500/80',
+      brandText: 'text-[#a855f7]',
+      textClass: 'text-purple-400',
+      name: 'Purple',
+      inputText: 'text-purple-300 font-medium',
+      outputText: 'text-purple-200/90'
+    },
+    '6': {
+      accentText: 'text-amber-400',
+      accentBg: 'bg-amber-500/10',
+      accentBorder: 'border-amber-500/20',
+      glowShadow: 'shadow-[0_20px_50px_rgba(234,179,8,0.05),_inset_0_1px_1px_rgba(255,255,255,0.05)]',
+      inputPrompt: 'text-amber-400',
+      systemText: 'text-amber-500/80',
+      brandText: 'text-[#f59e0b]',
+      textClass: 'text-amber-400',
+      name: 'Yellow',
+      inputText: 'text-amber-300 font-medium',
+      outputText: 'text-amber-200/90'
+    },
+    '7': {
+      accentText: 'text-neutral-100',
+      accentBg: 'bg-neutral-100/10',
+      accentBorder: 'border-neutral-100/20',
+      glowShadow: 'shadow-[0_20px_50px_rgba(255,255,255,0.02),_inset_0_1px_1px_rgba(255,255,255,0.05)]',
+      inputPrompt: 'text-neutral-100',
+      systemText: 'text-neutral-300',
+      brandText: 'text-[#e5e5e5]',
+      textClass: 'text-neutral-100',
+      name: 'White',
+      inputText: 'text-neutral-200 font-medium',
+      outputText: 'text-neutral-300/90'
+    },
+    '8': {
+      accentText: 'text-neutral-400',
+      accentBg: 'bg-neutral-500/10',
+      accentBorder: 'border-neutral-500/15',
+      glowShadow: 'shadow-[0_20px_50px_rgba(115,115,115,0.02),_inset_0_1px_1px_rgba(255,255,255,0.05)]',
+      inputPrompt: 'text-neutral-400',
+      systemText: 'text-neutral-400',
+      brandText: 'text-[#a3a3a3]',
+      textClass: 'text-neutral-400',
+      name: 'Gray',
+      inputText: 'text-neutral-300 font-medium',
+      outputText: 'text-neutral-400/90'
+    },
+    '9': {
+      accentText: 'text-sky-400',
+      accentBg: 'bg-sky-500/10',
+      accentBorder: 'border-sky-500/20',
+      glowShadow: 'shadow-[0_20px_50px_rgba(56,189,248,0.05),_inset_0_1px_1px_rgba(255,255,255,0.05)]',
+      inputPrompt: 'text-sky-400',
+      systemText: 'text-sky-500/80',
+      brandText: 'text-[#38bdf8]',
+      textClass: 'text-sky-400',
+      name: 'Light Blue',
+      inputText: 'text-sky-300 font-medium',
+      outputText: 'text-sky-200/90'
+    }
+  };
+
+  const mappedThemes: Record<string, typeof colorThemes['1']> = {
+    ...colorThemes,
+    blue: colorThemes['1'],
+    green: colorThemes['2'],
+    emerald: colorThemes['2'],
+    aqua: colorThemes['3'],
+    cyan: colorThemes['3'],
+    red: colorThemes['4'],
+    rose: colorThemes['4'],
+    purple: colorThemes['5'],
+    yellow: colorThemes['6'],
+    amber: colorThemes['6'],
+    white: colorThemes['7'],
+    gray: colorThemes['8'],
+    'light blue': colorThemes['9'],
+    lightblue: colorThemes['9'],
+    sky: colorThemes['9']
+  };
+
+  const currentTheme = mappedThemes[terminalColor] || mappedThemes['6'];
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Auto-scroll to bottom of terminal whenever any content loads or expands in height (e.g. typing effect)
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const observer = new ResizeObserver(() => {
+      el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!introPlaying && introTriggered) {
+      setTimeout(() => {
+        if (inputRef.current) {
+          inputRef.current.focus();
+        }
+      }, 120);
+    }
+  }, [introPlaying, introTriggered]);
+
+  // Focus terminal input on clicking anywhere within the terminal box
+  const focusTerminalInput = () => {
+    if (introPlaying) return;
+    if (inputRef.current) {
+      inputRef.current.focus();
+    }
+  };
+
+  const handleSubmit = () => {
+    if (mediaMode !== 'none') {
+      executeCommand(inputValue);
+      return;
+    }
+
+    const command = inputValue.trim();
+    if (!command) return;
+
+    // Add to command history list
+    const newHistory = [...history, command];
+    setHistory(newHistory);
+    setHistoryIndex(newHistory.length);
+
+    // Execute Command
+    executeCommand(command);
+    setInputValue('');
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      handleSubmit();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (history.length === 0) return;
+      const nextIndex = historyIndex > 0 ? historyIndex - 1 : 0;
+      setHistoryIndex(nextIndex);
+      setInputValue(history[nextIndex]);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (history.length === 0) return;
+      const nextIndex = historyIndex < history.length - 1 ? historyIndex + 1 : history.length;
+      setHistoryIndex(nextIndex);
+      if (nextIndex === history.length) {
+        setInputValue('');
+      } else {
+        setInputValue(history[nextIndex]);
+      }
+    }
+  };
+
+  const executeCommand = (cmdText: string) => {
+    const rawCmd = cmdText.trim();
+    if (mediaMode !== 'none') {
+      if (rawCmd.toLowerCase() === 'exit') {
+        setMediaMode('none');
+        setLines(getInitialLines());
+      }
+      setInputValue('');
+      return;
+    }
+
+    const args = rawCmd.split(/\s+/);
+    const primaryCmd = args[0].toLowerCase();
+
+    // 1. Add user entered command to terminal output lines
+    const updatedLines: TerminalLine[] = [
+      ...lines,
+      { text: `DEV@SAUMYABARI:~$ ${rawCmd}`, type: 'input' }
+    ];
+
+    setLines(updatedLines);
+
+    // Dynamic response delay simulator for classic terminal feeling
+    setTimeout(() => {
+      let responseLines: TerminalLine[] = [];
+
+      if (primaryCmd === 'color') {
+        const selectedColor = args[1]?.toLowerCase();
+        if (!selectedColor) {
+          responseLines = [
+            { text: 'COLOR USAGE: color <number> (e.g. "color 1")', type: 'system' },
+            { text: 'Available options:', type: 'system' },
+            { text: '  1 : Blue       |  2 : Green  |  3 : Aqua', type: 'output' },
+            { text: '  4 : Red        |  5 : Purple |  6 : Yellow', type: 'output' },
+            { text: '  7 : White      |  8 : Gray   |  9 : Light Blue', type: 'output' },
+          ];
+        } else if (mappedThemes[selectedColor]) {
+          setTerminalColor(selectedColor);
+          const themeName = mappedThemes[selectedColor].name;
+          responseLines = [
+            { text: `🎨 Terminal theme mutated reference level: [${selectedColor}] - ${themeName}`, type: 'success' },
+          ];
+        } else {
+          responseLines = [
+            { text: `Error: Theme "${selectedColor}" is not recognized.`, type: 'error' },
+            { text: 'Available keys: 1 to 9 (e.g. "color 1" for Blue, "color 6" for Yellow)', type: 'output' },
+          ];
+        }
+      } else {
+        switch (primaryCmd) {
+          case 'help':
+            responseLines = [
+              { text: 'Available Sandboxed Operations:', type: 'system' },
+              { text: '  about        - Display background briefing of Operator Saumya Sopan Bari', type: 'output' },
+              { text: '  institution  - Show university details and core fields', type: 'output' },
+              { text: '  skills       - Scan the developer high-tech weapon stack', type: 'output' },
+              { text: '  socials      - List interactive communication pipelines', type: 'output' },
+              { text: '  contact      - Retrieve direct telephone & official channels', type: 'output' },
+              { text: '  color <1-9>  - Change theme color (e.g. "color 1" for Blue, "color 6" for Yellow)', type: 'output' },
+              { text: '  clear        - Wipe previous telemetry buffer logs', type: 'output' },
+              { text: '  neoglow      - Trigger a hyper-drive golden pulse reaction on ID Card', type: 'success' },
+              { text: '  geto         - Initiate looping sequence of the awesome Geto ASCII display', type: 'success' },
+              { text: '  daredevil    - Initiate loop of the awesome Daredevil ASCII display', type: 'success' },
+              { text: '  rsk          - RUSSIAN KID DANSING ASCII', type: 'success' },
+              { text: '  hollywood    - CLEAR ALL TERMINAL SCREENS & START HOLLYWOOD MOVIE LOOP', type: 'success' },
+              { text: '  secret       - Query classified terminal clearance level', type: 'error' },
+            ];
+            break;
+
+          case 'geto':
+            setMediaMode('geto');
+            setLines([]);
+            return;
+
+          case 'daredevil':
+            setMediaMode('daredevil');
+            setLines([]);
+            return;
+
+          case 'rsk':
+            setMediaMode('rsk');
+            setLines([]);
+            return;
+
+          case 'hollywood':
+            setMediaMode('hollywood');
+            setLines([]);
+            return;
+
+        case 'clear':
+          setLines([]);
+          return;
+
+        case 'about':
+          responseLines = [
+            { text: '==================================================', type: 'system' },
+            { text: 'OPERATOR CLASSIFIED BRIEFING:', type: 'success' },
+            { text: 'Name: SAUMYA SOPAN BARI', type: 'output' },
+            { text: 'Role: Tech Developer & Matrix Designer', type: 'output' },
+            { text: 'Focus: Full-Stack Web Architecture / 3D UI UX Engineering', type: 'output' },
+            { text: 'Specialty: Crafting highly advanced, stateful immersive environments.', type: 'output' },
+            { text: '==================================================', type: 'system' },
+          ];
+          break;
+
+        case 'institution':
+          responseLines = [
+            { text: 'ACADEMIC GRID METRICS:', type: 'system' },
+            { text: 'University: VIT Bhopal University (Vellore Institute of Technology)', type: 'output' },
+            { text: 'Location: India', type: 'output' },
+            { text: 'Academic Status: Core Scholar', type: 'success' },
+          ];
+          break;
+
+        case 'skills':
+          responseLines = [
+            { text: 'TECH STACK ARSENAL LOADED:', type: 'system' },
+            { text: '⚡ FRONTEND: React, Motion (Framer), Tailwind CSS, TypeScript, Canvas, Three.js', type: 'output' },
+            { text: '⚙️ BACKEND: Node.js, Express, TS-Execution, Robust REST APIs', type: 'output' },
+            { text: '🛠️ TOOLING: Git, Vite Runtime, ESBuild compiler modules', type: 'success' },
+          ];
+          break;
+
+        case 'socials':
+          responseLines = [
+            { text: 'COMMUNICATION PIPELINES OVERVIEW:', type: 'system' },
+            { text: 'GitHub Account:  https://github.com/saumya-bari', type: 'output' },
+            { text: 'LinkedIn Profile: https://www.linkedin.com/in/saumya-bari-b97b51243', type: 'output' },
+            { text: 'Direct Matrix ID: @saumya-bari', type: 'success' },
+          ];
+          break;
+
+        case 'contact':
+          responseLines = [
+            { text: 'CONTACT PIPELINES DETECTED:', type: 'system' },
+            { text: 'Official Email:  saumyabari123@gmail.com', type: 'output' },
+            { text: 'Official Voice:  +91 8766598928', type: 'output' },
+            { text: 'Address Locator: India Area Network', type: 'output' },
+          ];
+          break;
+
+        case 'neoglow':
+          // Fun action-specific output
+          responseLines = [
+            { text: '⚡ EXECUTING CARD HYPER-Glow RE-INITIATION...', type: 'success' },
+            { text: 'Peripheral perimeter gold frequency levels spiked by 250%!', type: 'output' },
+          ];
+          break;
+
+        case 'secret':
+          responseLines = [
+            { text: '[CRITICAL WARNING]: CLASSIFIED PROTOCOL TRIGGERED.', type: 'error' },
+            { text: 'Initiating quantum security bypass attempt in 3... 2... decrypted!', type: 'success' },
+            { text: '🎉 EASTER EGG REVEALED: "May the force of premium web crafting be with you!"', type: 'success' },
+          ];
+          break;
+
+        default:
+          responseLines = [
+            { text: 'INVALID COMMAND. TYPE "HELP" FOR COMMANDS LIST', type: 'error' },
+          ];
+          break;
+      }
+      }
+
+      let currentDelay = 0;
+      const animatedResponse = responseLines.map(l => {
+        const delay = currentDelay;
+        currentDelay += l.text.length * 4 + 60; // 4ms per char, 60ms gap
+        return {
+          ...l,
+          animate: true,
+          delay: delay
+        };
+      });
+      setLines(prev => [...prev, ...animatedResponse]);
+    }, 120);
+  };
+
+  if (!introTriggered || introPlaying) {
+    return (
+      <div 
+        ref={sectionRef}
+        id="terminal_console_section" 
+        className="w-full max-w-2xl mx-auto px-4 mt-16 sm:mt-24 z-10 select-none animate-fade-in"
+      >
+        {/* Cinematic Preview Screen with no text overlay, click to play, unmute or skip */}
+        <div 
+          onClick={() => {
+            if (!introTriggered) {
+              setIntroTriggered(true);
+              setIntroPlaying(true);
+              setIntroMuted(false);
+              return;
+            }
+            if (introVideoRef.current) {
+              if (introVideoRef.current.muted) {
+                introVideoRef.current.muted = false;
+                setIntroMuted(false);
+                introVideoRef.current.play().catch(() => {});
+              } else {
+                setIntroPlaying(false);
+              }
+            } else {
+              setIntroPlaying(false);
+            }
+          }}
+          className="relative w-full aspect-video rounded-xl overflow-hidden border border-rose-500/50 bg-black shadow-[0_0_35px_rgba(244,63,94,0.35)] hover:border-rose-400 group flex flex-col items-center justify-center cursor-pointer transition-all duration-300"
+        >
+          {introTriggered && (
+            <video
+              ref={introVideoRef}
+              src="https://res.cloudinary.com/dhc0phwyg/video/upload/v1782055773/Futuristic_HUD_UI_Visuals_Sound_Design_izvjco.mp4"
+              className="absolute inset-0 w-full h-full object-cover"
+              autoPlay
+              muted={introMuted}
+              playsInline
+              onEnded={() => setIntroPlaying(false)}
+            />
+          )}
+
+          {/* Unmute / Skip hint overlay (only when triggered and muted) */}
+          {introTriggered && introMuted && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/40 backdrop-blur-[1px] pointer-events-none select-none p-4">
+              <span className="text-rose-400 font-mono text-[10px] uppercase tracking-widest font-black animate-pulse px-2.5 py-1 bg-black/85 border border-rose-500/30 rounded-lg shadow-[0_0_15px_rgba(244,63,94,0.25)] flex items-center gap-1.5">
+                🔇 MUTED — CLICK ANYWHERE TO UNMUTE OR SKIP
+              </span>
+            </div>
+          )}
+
+          {/* Futuristic subtle placeholder requiring click to initialize */}
+          {!introTriggered && (
+            <div className="absolute inset-0 bg-neutral-950 flex flex-col items-center justify-center gap-3">
+              <span className="text-[10px] font-mono text-rose-500 uppercase tracking-widest font-black group-hover:text-rose-400 transition-colors duration-300" style={{ textShadow: '0 0 10px rgba(244,63,94,0.5)' }}>
+                CLICK AND HAVE SOME FUN
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div id="terminal_console_section" className="w-full max-w-2xl mx-auto px-4 mt-16 sm:mt-24 z-10 select-text">
+      {/* Title Header */}
+      <div className={`flex items-center justify-between mb-4 border-b ${currentTheme.accentBorder} pb-2`}>
+        <div className="flex items-center gap-2">
+          <CommandLineIcon className={`w-4 h-4 ${currentTheme.accentText} animate-pulse`} />
+          <h3 className={`text-xs sm:text-sm font-sans font-black uppercase tracking-widest ${currentTheme.brandText} ${currentTheme.accentBg} px-2 py-0.5 rounded`}>
+            PORTAL CONSOLE V1.0
+          </h3>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className={`w-2 h-2 rounded-full ${currentTheme.accentBg.replace('bg-', 'bg-').split('/')[0]} animate-ping bg-current`} />
+          <span className="text-[10px] font-mono text-neutral-500 uppercase tracking-widest">
+            Awaiting Command INPUT
+          </span>
+        </div>
+      </div>
+
+      {/* Terminal Window container */}
+      <div 
+        onClick={focusTerminalInput}
+        className={`w-full h-[360px] bg-[#070707] border ${currentTheme.accentBorder} rounded-xl overflow-hidden ${currentTheme.glowShadow} cursor-text flex flex-col`}
+      >
+        {/* Terminal Title Bar */}
+        <div className={`flex items-center justify-between px-4 py-2.5 bg-neutral-950/80 border-b ${currentTheme.accentBorder} select-none`}>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-red-500/40 border border-red-500/60 flex-shrink-0" />
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-500/40 border border-amber-500/60 flex-shrink-0" />
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/40 border border-emerald-500/60 flex-shrink-0" />
+          </div>
+          <span className={`text-[9px] font-mono ${currentTheme.brandText} uppercase tracking-widest flex items-center gap-1 font-bold`}>
+            <Cpu className="w-3 h-3" /> System_Access@Saumya_Portal
+          </span>
+          <div className="flex items-center">
+            <Flame className={`w-3.5 h-3.5 ${currentTheme.accentText} opacity-30`} />
+          </div>
+        </div>
+
+        {/* Console Screen Outputs */}
+        {mediaMode !== 'none' ? (
+          <div className="flex-1 relative bg-black flex items-center justify-center overflow-hidden">
+            <video
+              ref={videoRef}
+              src={
+                mediaMode === 'daredevil'
+                  ? "https://res.cloudinary.com/dhc0phwyg/video/upload/v1782050410/ascii-magic-3_zl79nn.mp4"
+                  : mediaMode === 'rsk'
+                  ? "https://res.cloudinary.com/dhc0phwyg/video/upload/v1782054328/ascii-magic-4_haywhp.mp4"
+                  : mediaMode === 'hollywood'
+                  ? "https://res.cloudinary.com/dhc0phwyg/video/upload/v1782058444/s_Nqv1ddETwFTiJlGJBXKGEpBK2-HQz-K3IWmp2aauM_f8nqh2.mp4"
+                  : "https://res.cloudinary.com/dhc0phwyg/video/upload/v1782048489/ascii-magic-2_odclow.mp4"
+              }
+              className="absolute inset-0 w-full h-full object-contain"
+              autoPlay
+              loop
+              muted={mediaMode !== 'hollywood'}
+              playsInline
+              onPlay={(e) => {
+                e.currentTarget.playbackRate = 1.0;
+                if (mediaMode !== 'hollywood' && audioRef.current) {
+                  audioRef.current.play().catch(() => {});
+                  audioRef.current.currentTime = e.currentTarget.currentTime;
+                }
+              }}
+              onLoadedMetadata={(e) => { e.currentTarget.playbackRate = 1.0; }}
+              onTimeUpdate={(e) => {
+                if (mediaMode !== 'hollywood' && audioRef.current) {
+                  const now = performance.now();
+                  if (now - lastSyncTimeRef.current > 1500) {
+                    lastSyncTimeRef.current = now;
+                    const mediaDiff = Math.abs(e.currentTarget.currentTime - audioRef.current.currentTime);
+                    if (mediaDiff > 0.4) {
+                      audioRef.current.currentTime = e.currentTarget.currentTime;
+                    }
+                  }
+                }
+              }}
+            />
+            {/* Audio tag for background music playing in loop (only for non-hollywood modes) */}
+            {mediaMode !== 'hollywood' && (
+              <audio
+                ref={audioRef}
+                src={
+                  mediaMode === 'daredevil'
+                    ? "https://res.cloudinary.com/dhc0phwyg/video/upload/v1782050225/Daredevil_Ft._Write_this_down_nwef3f.mp3"
+                    : mediaMode === 'rsk'
+                    ? "https://res.cloudinary.com/dhc0phwyg/video/upload/v1782054313/Russian_Kid_Dancing_-_Velocity_Edit_haifrh.mp3"
+                    : "https://res.cloudinary.com/dhc0phwyg/video/upload/v1782048481/geto_dance_trend_anime_edit_nxtqo4.mp3"
+                }
+                autoPlay
+                loop
+              />
+            )}
+            <div className={`absolute top-4 left-4 px-2.5 py-1 rounded bg-black/85 border text-[10px] font-mono animate-pulse uppercase tracking-widest pointer-events-none select-none z-10 font-bold flex items-center gap-1.5 ${
+              mediaMode === 'daredevil'
+                ? 'border-rose-500/30 text-rose-400 shadow-[0_0_15px_rgba(244,63,94,0.1)]'
+                : mediaMode === 'rsk'
+                ? 'border-emerald-500/30 text-emerald-400 shadow-[0_0_15px_rgba(16,185,129,0.1)]'
+                : mediaMode === 'hollywood'
+                ? 'border-cyan-500/30 text-cyan-400 shadow-[0_0_15px_rgba(6,182,212,0.15)]'
+                : 'border-amber-500/30 text-amber-400 shadow-[0_0_15px_rgba(234,179,8,0.1)]'
+            }`}>
+              <span className={`w-2 h-2 rounded-full animate-ping inline-block ${
+                mediaMode === 'daredevil' ? 'bg-rose-500' : mediaMode === 'rsk' ? 'bg-emerald-500' : mediaMode === 'hollywood' ? 'bg-cyan-500' : 'bg-amber-500'
+              }`} />
+              {mediaMode === 'daredevil' ? 'DAREDEVIL SEQUENCE ENABLED' : mediaMode === 'rsk' ? 'RUSSIAN KID DANCING' : mediaMode === 'hollywood' ? 'HOLLYWOOD SEQUENCE ACTIVE' : 'GETO SEQUENCE ENABLED'}
+            </div>
+          </div>
+        ) : (
+          <div 
+            ref={scrollRef}
+            className="flex-1 p-4 overflow-y-auto space-y-2 font-mono text-xs text-neutral-300 scrollbar-thin scrollbar-thumb-neutral-800 scrollbar-track-transparent select-text"
+          >
+            {lines.map((line, idx) => {
+              // Specialized representation for welcome logo ascii to ensure zero overflow or wrapping
+              if (line.text === WELCOME_ASCII) {
+                return (
+                  <div 
+                    key={idx} 
+                    className={`text-[5px] sm:text-[7px] md:text-[8px] lg:text-[8.5px] font-mono leading-none tracking-tight whitespace-pre overflow-x-auto py-2 block ${currentTheme.textClass} select-none scrollbar-none`}
+                    style={{ textShadow: `0 0 12px currentColor` }}
+                  >
+                    {line.text}
+                  </div>
+                );
+              }
+
+              let colorCls = 'text-neutral-400';
+              if (line.type === 'system') colorCls = `${currentTheme.brandText} font-bold`;
+              if (line.type === 'input') colorCls = `${currentTheme.inputText}`;
+              if (line.type === 'success') colorCls = 'text-emerald-400';
+              if (line.type === 'error') colorCls = 'text-rose-400';
+              if (line.type === 'output') colorCls = `${currentTheme.outputText}`;
+
+              if (line.animate) {
+                return (
+                  <TypewriterLine
+                    key={idx}
+                    text={line.text}
+                    className={`leading-relaxed whitespace-pre-wrap break-all ${colorCls}`}
+                    speed={4}
+                    delay={line.delay}
+                  />
+                );
+              }
+
+              return (
+                <div key={idx} className={`leading-relaxed whitespace-pre-wrap break-all ${colorCls}`}>
+                  {line.text}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Command input prompt at bottom */}
+        <div className={`flex items-center gap-2 border-t ${currentTheme.accentBorder} bg-neutral-950/40 p-3 select-none`}>
+          <div className={`flex items-center gap-1 ${currentTheme.accentText} font-mono text-xs font-bold shrink-0`}>
+            <span>DEV@SAUMYABARI:~$</span>
+            <ChevronRight className={`w-3.5 h-3.5 ${currentTheme.accentText} shrink-0`} />
+          </div>
+          
+          <div className="relative flex-1">
+            <input
+              ref={inputRef}
+              type="text"
+              autoFocus
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+              onKeyDown={handleKeyDown}
+              className={`w-full bg-transparent ${currentTheme.inputText} font-mono text-xs focus:outline-none border-none p-0 selection:bg-neutral-800 selection:text-white`}
+              placeholder={mediaMode !== 'none' ? "Type 'exit' to escape ASCII" : "Enter command here..."}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck="false"
+            />
+          </div>
+
+          <button
+            onClick={handleSubmit}
+            className={`flex items-center gap-1.5 px-2 py-1.5 rounded bg-neutral-900/60 border border-neutral-800 hover:${currentTheme.accentBorder} text-[9px] font-mono text-neutral-500 hover:${currentTheme.accentText} transition-all duration-150 active:scale-95 shrink-0 select-none cursor-pointer`}
+            title="Execute entered command"
+          >
+            <span>ENTER</span>
+            <CornerDownLeft className="w-3 h-3 text-current" />
+          </button>
+        </div>
+      </div>
+      
+      {/* Help hints under terminal */}
+      <div className="flex flex-wrap justify-center gap-x-3 gap-y-2 mt-4 select-none">
+        <span className="text-[10px] font-mono text-neutral-500 uppercase flex items-center">Command Pills:</span>
+        {['help', 'geto', 'daredevil', 'rsk', 'hollywood', 'exit'].map((pill) => (
+          <button
+            key={pill}
+            onClick={() => {
+              setInputValue(pill);
+              focusTerminalInput();
+            }}
+            className={`text-[9.5px] font-mono text-neutral-400 hover:${currentTheme.accentText} transition-all bg-neutral-900 border border-neutral-800 hover:${currentTheme.accentBorder} px-2 py-0.5 rounded cursor-pointer duration-150`}
+          >
+            {pill}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Minimalistic command-line icon mimicking standard console
+function CommandLineIcon(props: React.SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      <polyline points="4 17 10 11 4 5" />
+      <line x1="12" y1="19" x2="20" y2="19" />
+    </svg>
+  );
+}
